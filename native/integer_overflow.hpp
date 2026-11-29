@@ -24,6 +24,7 @@ void scanIntegerOverflow(const CppModel& model, Emit emit) {
     for (const auto& f : model.functions) {
         std::set<std::string> signedInts;
         std::map<std::string, int64_t> known;
+        std::set<std::string> invalid; // An earlier proven overflow or out-of-range int initializer.
         for (int i = f.paramsBegin; i + 1 < f.paramsEnd; ++i)
             if (at(i) == "int" && model.tokens[i + 1].identifier &&
                 at(i - 1) != "unsigned") signedInts.insert(at(i + 1));
@@ -47,6 +48,7 @@ void scanIntegerOverflow(const CppModel& model, Emit emit) {
             if (op == "if" || op == "for" || op == "while" || op == "do" ||
                 op == "switch" || op == "try" || op == "catch" || op == "goto") {
                 known.clear();
+                invalid.clear(); // Control-flow paths cannot be merged by this tracker.
                 straightLine = false;
             }
             if (op == "int" && model.tokens[i + 1].identifier &&
@@ -55,19 +57,38 @@ void scanIntegerOverflow(const CppModel& model, Emit emit) {
 
             if (op == "=" && i > f.body.begin && signedInts.count(at(i - 1))) {
                 int64_t v = 0;
-                if (straightLine && operand(i + 1, v) && at(i + 2) == ";" &&
-                    v >= minimum && v <= maximum)
-                    known[at(i - 1)] = v;
-                else known.erase(at(i - 1));
+                const std::string name = at(i - 1);
+                const bool singleValue = at(i + 2) == ";";
+                if (straightLine && singleValue && operand(i + 1, v)) {
+                    if (v < minimum || v > maximum) {
+                        emit(i + 1, "integer.out-of-range-initializer",
+                             "Integer out of range: this value cannot be represented by a signed 32-bit int.",
+                             "Use an appropriately wider integer type and literal suffix, or choose a value within the int range.");
+                        known.erase(name);
+                        invalid.insert(name);
+                    } else {
+                        known[name] = v;
+                        invalid.erase(name);
+                    }
+                } else {
+                    known.erase(name);
+                    invalid.erase(name);
+                }
             }
             if (op == "++" || op == "--") {
                 // Prefix ++x or postfix x++.
                 const std::string name = model.tokens[i + 1].identifier ? at(i + 1) : at(i - 1);
                 if (!signedInts.count(name)) continue;
+                if (invalid.count(name)) {
+                    emit(i, "integer.after-invalid-value",
+                         "Unsafe integer operation: this variable already overflowed or was initialized out of range.",
+                         "Fix the earlier overflow or invalid initialization before incrementing or decrementing this variable.");
+                    continue;
+                }
                 auto k = known.find(name);
                 if (straightLine && k != known.end()) {
                     int64_t value = k->second + (op == "++" ? 1 : -1);
-                    if (value < minimum || value > maximum) { report(i); known.erase(name); }
+                    if (value < minimum || value > maximum) { report(i); known.erase(name); invalid.insert(name); }
                     else k->second = value;
                 } else known.erase(name);
                 continue;
@@ -96,8 +117,11 @@ void scanIntegerOverflow(const CppModel& model, Emit emit) {
             else result = lhs * rhs; // int32 operands: product fits in int64
             if (result < minimum || result > maximum) {
                 report(i);
-                if (compound) known.erase(at(i - 1));
-            } else if (compound && straightLine) known[at(i - 1)] = result;
+                if (compound) { known.erase(at(i - 1)); invalid.insert(at(i - 1)); }
+            } else if (compound && straightLine) {
+                known[at(i - 1)] = result;
+                invalid.erase(at(i - 1));
+            }
         }
     }
 }
