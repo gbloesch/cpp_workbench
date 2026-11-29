@@ -6,7 +6,11 @@ void regression_increments() {
     x += 1;                      // Proven overflow
     ++x;                         // Using a value after overflow
     int y = 1010100101010110;    // Out-of-range int initializer
-    ++y;                         // Using an invalid int value
+    ++y;                         // Prefix: using an invalid int value
+    y++;                         // Postfix: using an invalid int value
+    y += 1;                      // Compound: using an invalid int value
     int safe = 10;
     ++safe;                      // Safe, no finding
+    safe++;                      // Safe, no finding
+    safe += 1;                   // Safe, no finding
 }
