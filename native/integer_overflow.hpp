@@ -81,8 +81,9 @@ void scanIntegerOverflow(const CppModel& model, Emit emit) {
                 if (!signedInts.count(name)) continue;
                 if (invalid.count(name)) {
                     emit(i, "integer.after-invalid-value",
-                         "Unsafe integer operation: this variable already overflowed or was initialized out of range.",
-                         "Fix the earlier overflow or invalid initialization before incrementing or decrementing this variable.");
+                         "Unsafe integer operation: '" + name +
+                         "' already overflowed or was initialized out of range.",
+                         "Review the earlier overflow or out-of-range assignment before using '" + name + "' again.");
                     continue;
                 }
                 auto k = known.find(name);
@@ -100,6 +101,19 @@ void scanIntegerOverflow(const CppModel& model, Emit emit) {
             if (at(i + 1) == "+" || at(i + 1) == "-") continue;
 
             const bool compound = op == "+=" || op == "-=" || op == "*=";
+            // A known-invalid operand should not silently disappear from tracking.
+            // Report subsequent use rather than pretending to prove a new overflow.
+            const std::string leftName = at(i - 1);
+            const std::string rightName = at(i + 1);
+            if (invalid.count(leftName) || invalid.count(rightName)) {
+                const std::string name = invalid.count(leftName) ? leftName : rightName;
+                emit(i, "integer.after-invalid-value",
+                     "Unsafe integer operation: '" + name +
+                     "' already overflowed or was initialized out of range.",
+                     "Review the earlier overflow or out-of-range assignment before using '" + name + "' again.");
+                if (compound) known.erase(leftName);
+                continue;
+            }
             bool signedContext = signedInts.count(at(i - 1)) || signedInts.count(at(i + 1));
             // int result = <arithmetic>
             if (!signedContext && i >= f.body.begin + 3 &&
