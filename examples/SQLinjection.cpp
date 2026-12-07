@@ -1,81 +1,52 @@
-// Examples of SQL injection vulnerabilities
-
 #include <string>
 
 struct MYSQL {};
 int mysql_query(MYSQL*, const char*);
 
-void sqlExamples(MYSQL* db, const std::string& username, int choice) {
+void sqlExamples(MYSQL* db, const std::string& username) {
 
-    // Example of direct SQL injection
-    std::string loginQuery =
-        "SELECT * FROM users WHERE username='" + username + "'";
+    // 1. Direct SQL Injection
+    std::string query1 =
+        "SELECT * FROM users WHERE name='" + username + "'";
 
-    mysql_query(db, loginQuery.c_str());
+    mysql_query(db, query1.c_str());
 
 
-    // Example of SQL injection in an IF statement
-    if (!username.empty()) 
-    {
-        std::string searchQuery =
-            "SELECT * FROM users WHERE name='" + username + "'";
+    // 2. SQL Injection Through a Variable
+    std::string userInput = username;
+    std::string query2 =
+        "DELETE FROM users WHERE name='" + userInput + "'";
 
-        mysql_query(db, searchQuery.c_str());
+    mysql_query(db, query2.c_str());
+
+
+    // 3. SQL Injection Using +=
+    std::string query3 = "SELECT * FROM users WHERE name='";
+    query3 += username;
+    query3 += "'";
+
+    mysql_query(db, query3.c_str());
+
+
+    // 4. SQL Injection Inside an IF Statement
+    if (!username.empty()) {
+        std::string query4 =
+            "UPDATE users SET active=1 WHERE name='" + username + "'";
+
+        mysql_query(db, query4.c_str());
     }
 
 
-    // Example of SQL injection inside a switch statement
-    switch (choice) {
-
-        case 1: {
-            std::string deleteQuery =
-                "DELETE FROM users WHERE name='" + username + "'";
-
-            mysql_query(db, deleteQuery.c_str());
-            break;
-        }
-
-        case 2: {
-            std::string updateQuery =
-                "UPDATE users SET active=1 WHERE name='" + username + "'";
-
-            mysql_query(db, updateQuery.c_str());
-            break;
-        }
-
-        default:
-            break;
-    }
-
-
-    // Example of query built over multiple lines
-    std::string builtQuery =
-        "SELECT * FROM users WHERE username='";
-
-    builtQuery += username;
-    builtQuery += "'";
-
-    mysql_query(db, builtQuery.c_str());
-
-
-    // Example of SQL injection directly in mysql_query
-    mysql_query(
-        db,
-        ("DELETE FROM users WHERE username='" + username + "'").c_str()
-    );
-
-
-    // Example of safe SQL query
-    // This should NOT be reported as SQL injection
+    // 5. Safe SQL Query
     std::string safeQuery =
         "SELECT * FROM users WHERE active=1";
 
     mysql_query(db, safeQuery.c_str());
 
 
-    //Unsafe Code (live demo)
+    // Live Demo: Unsafe Code
 
-    //Safe Code (live demo)
 
+    // Live Demo: Safe Code
 
 }
