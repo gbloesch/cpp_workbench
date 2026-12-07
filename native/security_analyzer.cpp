@@ -30,12 +30,12 @@ class SecurityAnalyzer {
     std::string word(int i) const { return model.at(i); }
     void emit(const std::string& type,const std::string& rule,int token,const std::string& message,const std::string& evidence,int related=-1) {
         if(token<0||token>=(int)model.tokens.size()) return;
-        if((type=="memory-leak"&&!memoryEnabled)||(type=="sql-injection"&&!sqlEnabled)||(type=="integer-overflow"&&!integerEnabled)) return;
+        if(((type=="memory-leak"||type=="memory-mismatch")&&!memoryEnabled)||(type=="sql-injection"&&!sqlEnabled)||(type=="integer-overflow"&&!integerEnabled)) return;
         std::string key=rule+":"+std::to_string(model.start(token));
         if(!emitted.insert(key).second) return;
         Json f=Json::object(); f["id"]=key; f["type"]=type; f["ruleId"]=rule;
         f["severity"]="warning"; f["confidence"]="heuristic";
-        f["cwe"]=type=="memory-leak"?"CWE-401":type=="integer-overflow"?"CWE-190":"CWE-89";
+        f["cwe"]=type=="memory-mismatch"?"CWE-762":type=="memory-leak"?"CWE-401":type=="integer-overflow"?"CWE-190":"CWE-89";
         f["startByte"]=model.start(token); f["endByte"]=model.end(token);
         f["line"]=model.line(model.start(token)); f["message"]=message; f["evidence"]=evidence;
         if(related>=0) { Json r=Json::object(); r["startByte"]=model.start(related); r["endByte"]=model.end(related); r["line"]=model.line(model.start(related)); r["message"]="Possible path exits or loses ownership here."; f["relatedLocation"]=r; }
@@ -69,8 +69,21 @@ class SecurityAnalyzer {
     }
     bool has(int b,int e,const std::string& w) const { for(int i=b;i<e;++i) if(word(i)==w) return true; return false; }
     std::string lastId(int b,int e) const { for(int i=e-1;i>=b;--i) if(model.tokens[i].identifier) return word(i); return ""; }
-    void release(State& s,int b,int e) {
-        for(int i=b;i<e;++i) if(s.aliases.count(word(i))) { s.live.erase(s.aliases[word(i)]); return; }
+    // Match the release operation to the original allocation family.
+    void release(State& s,int b,int e,int token,const std::string& operation) {
+        for(int i=b;i<e;++i) if(s.aliases.count(word(i))) {
+            auto it=s.live.find(s.aliases[word(i)]);
+            if(it==s.live.end()) return;
+            const auto& a=it->second;
+            const std::string expected=a.family=="new"?"delete":a.family=="new[]"?"delete[]":"free";
+            if(operation!=expected) {
+                emit("memory-mismatch","memory.mismatched-deallocation",token,
+                     "Possible mismatched memory deallocation (CWE-762): '"+a.variable+"' uses "+a.family+" but is released with "+operation+". Fix: use "+expected+" instead.",
+                     "Allocation uses "+a.family+"; expected "+expected+".");
+            }
+            s.live.erase(it);
+            return;
+        }
     }
     void process(int b,int e,State& s) {
         if(b>=e) return;
@@ -127,8 +140,11 @@ class SecurityAnalyzer {
                     }
                 }
             }
-            if(w=="delete") release(s,i+1,e);
-            if(w=="free"&&word(i+1)=="(") release(s,i+2,model.mate[i+1]);
+            if(w=="delete") {
+                bool array=word(i+1)=="["&&word(i+2)=="]";
+                release(s,i+(array?3:1),e,i,array?"delete[]":"delete");
+            }
+            if(w=="free"&&word(i+1)=="(") release(s,i+2,model.mate[i+1],i,"free");
         }
         // Model aliases and manual allocations. Smart-pointer construction takes
         // ownership; managed allocations are released when their scope exits.
@@ -164,7 +180,16 @@ class SecurityAnalyzer {
                 // A new-expression passed to a call may transfer ownership.
                 if(word(b)!="new") return;
             }
-            s.live[allocation]={allocation,stored?target:"unnamed allocation",word(allocation)};
+            std::string family=word(allocation);
+            if(family=="new") {
+                int j=allocation+1;
+                if(word(j)=="("&&model.mate[j]>j) j=model.mate[j]+1;
+                for(;j<e;++j) {
+                    if(word(j)=="[" ) { family="new[]"; break; }
+                    if(word(j)=="("||word(j)=="{"||word(j)==";") break;
+                }
+            }
+            s.live[allocation]={allocation,stored?target:"unnamed allocation",family};
             if(stored) s.aliases[target]=allocation;
         } else if(!target.empty()&&word(eq)=="=") {
             int alias=-1;
