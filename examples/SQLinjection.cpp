@@ -45,8 +45,9 @@ void sqlExamples(MYSQL* db, const std::string& username) {
 
 
     // Live Demo: Unsafe Code
-
-
-    // Live Demo: Safe Code
-
+    std::string query =
+    "SELECT * FROM users WHERE name='" + username + "'";
+    //"SELECT * FROM users WHERE active=1";
+    mysql_query(db, query.c_str());
+    
 }
