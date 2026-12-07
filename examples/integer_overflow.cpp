@@ -1,7 +1,3 @@
-int add(int a, int b) {
-    int result = a + b; // Possible overflow
-    return result;
-}
 void overflowExamples() {
     int x = 2147483647;     // max value for an int 
     x += 1;                 // Possible overflow
