@@ -141,3 +141,18 @@ test('aggregation sums native categories and escapes displayed filenames', () =>
   assert.equal(all.rows.reduce((n, row) => n + row.count, 0), 2);
   const html = renderPatterns(all); assert(!html.includes('<script>')); assert(html.includes('&lt;script&gt;'));
 });
+
+test('integer self-assignment retains invalid state and tracks arithmetic results', () => {
+  const invalid = flaws('void f(){ int y = 10101001010101; y = y + 7; }', 'integer-overflow');
+  assert(invalid.some(f => f.ruleId === 'integer.out-of-range-initializer'));
+  assert(invalid.some(f => f.ruleId === 'integer.after-invalid-value'));
+
+  const exceeded = flaws('void f(){ int x = 2147483647; x = x + 7; }', 'integer-overflow');
+  assert(exceeded.some(f => f.ruleId === 'integer.overflow-proven'));
+
+  const safe = flaws('void f(){ int x = 10; x = x + 7; x += 2; }', 'integer-overflow');
+  assert.equal(safe.length, 0);
+
+  const reset = flaws('void f(){ int y = 10101001010101; y = 10; y = y + 7; }', 'integer-overflow');
+  assert.equal(reset.filter(f => f.ruleId === 'integer.after-invalid-value').length, 0);
+});

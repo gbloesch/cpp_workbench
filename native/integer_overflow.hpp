@@ -59,7 +59,15 @@ void scanIntegerOverflow(const CppModel& model, Emit emit) {
                 int64_t v = 0;
                 const std::string name = at(i - 1);
                 const bool singleValue = at(i + 2) == ";";
-                if (straightLine && singleValue && operand(i + 1, v)) {
+                // In `y = y + 7`, keep y's previous state until the + is
+                // analyzed. Clearing it at '=' hides both previous invalid
+                // values and proven overflows in ordinary self-assignments.
+                const bool selfArithmetic = !singleValue && at(i + 1) == name &&
+                    (at(i + 2) == "+" || at(i + 2) == "-" || at(i + 2) == "*") &&
+                    at(i + 4) == ";";
+                if (selfArithmetic) {
+                    // The arithmetic handler below updates or invalidates y.
+                } else if (straightLine && singleValue && operand(i + 1, v)) {
                     if (v < minimum || v > maximum) {
                         emit(i + 1, "integer.out-of-range-initializer",
                              "Integer out of range: this value cannot be represented by a signed 32-bit int.",
@@ -101,6 +109,9 @@ void scanIntegerOverflow(const CppModel& model, Emit emit) {
             if (at(i + 1) == "+" || at(i + 1) == "-") continue;
 
             const bool compound = op == "+=" || op == "-=" || op == "*=";
+            const bool selfAssignment = !compound && at(i - 2) == "=" &&
+                at(i - 3) == at(i - 1) && signedInts.count(at(i - 1)) &&
+                at(i + 2) == ";";
             // A known-invalid operand should not silently disappear from tracking.
             // Report subsequent use rather than pretending to prove a new overflow.
             const std::string leftName = at(i - 1);
@@ -111,7 +122,7 @@ void scanIntegerOverflow(const CppModel& model, Emit emit) {
                      "Unsafe integer operation: '" + name +
                      "' already overflowed or was initialized out of range.",
                      "Review the earlier overflow or out-of-range assignment before using '" + name + "' again.");
-                if (compound) known.erase(leftName);
+                if (compound || selfAssignment) { known.erase(leftName); invalid.insert(leftName); }
                 continue;
             }
             bool signedContext = signedInts.count(at(i - 1)) || signedInts.count(at(i + 1));
@@ -122,7 +133,7 @@ void scanIntegerOverflow(const CppModel& model, Emit emit) {
             int64_t lhs = 0, rhs = 0;
             bool leftKnown = operand(i - 1, lhs), rightKnown = operand(i + 1, rhs);
             if (!leftKnown || !rightKnown) {
-                if (compound) known.erase(at(i - 1));
+                if (compound || selfAssignment) known.erase(at(i - 1));
                 continue;
             }
             int64_t result = 0;
@@ -131,8 +142,8 @@ void scanIntegerOverflow(const CppModel& model, Emit emit) {
             else result = lhs * rhs; // int32 operands: product fits in int64
             if (result < minimum || result > maximum) {
                 report(i);
-                if (compound) { known.erase(at(i - 1)); invalid.insert(at(i - 1)); }
-            } else if (compound && straightLine) {
+                if (compound || selfAssignment) { known.erase(at(i - 1)); invalid.insert(at(i - 1)); }
+            } else if ((compound || selfAssignment) && straightLine) {
                 known[at(i - 1)] = result;
                 invalid.erase(at(i - 1));
             }
